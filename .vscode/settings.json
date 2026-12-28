@@ -1,0 +1,22 @@
+{
+  "rest-client.environmentVariables": {
+    "$shared": {
+      "graph": "https://graph.microsoft.com",
+      "graphBeta": "https://graph.microsoft.com/beta",
+      "graphV1": "https://graph.microsoft.com/v1.0",
+      "login": "https://login.microsoftonline.com",
+      "graphResourceAppId": "00000003-0000-0000-c000-000000000000",
+      "tokenExchangeScope": "api://AzureADTokenExchange/.default",
+      "assertionType": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+      "apiBase": "http://localhost:7071",
+      "mcpBase": "http://localhost:7072"
+    },
+    "poc": {
+      "apiBase": "http://localhost:7071",
+      "mcpBase": "http://localhost:7072"
+    }
+  },
+  "rest-client.decodeEscapedUnicodeCharacters": true,
+  "rest-client.previewResponseInUntitledDocument": false,
+  "files.eol": "\n"
+}

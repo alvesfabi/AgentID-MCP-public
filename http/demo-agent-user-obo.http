@@ -1,0 +1,178 @@
+###############################################################################
+# Live demo — an agent reaching a downstream API through an MCP server, and
+# the API knowing exactly who acted.
+#
+# Prerequisites
+#   1. pwsh tools\01-Setup-AppRegistrations.ps1 -TenantId <id>
+#   2. pwsh tools\02-Setup-AgentIdentity.ps1 -BlueprintAppId <id> -BlueprintSecret <secret>
+#   3. npm install; npm run start:api; npm run start:mcp   (two terminals)
+#
+# Run the requests top to bottom. Each one feeds the next, so skipping a step
+# leaves a variable unresolved.
+#
+# Requires the REST Client extension (humao.rest-client).
+###############################################################################
+
+@tenantId = {{$dotenv TenantId}}
+@blueprintAppId = {{$dotenv BlueprintAppId}}
+@blueprintSecret = {{$dotenv BlueprintSecret}}
+@agentIdentityId = {{$dotenv AgentIdentityId}}
+@agentUserId = {{$dotenv AgentUserId}}
+@mcpScope = {{$dotenv McpScope}}
+@apiScope = {{$dotenv ApiScope}}
+@tokenUrl = {{login}}/{{tenantId}}/oauth2/v2.0/token
+
+###############################################################################
+# Part 1 — the agent authenticates
+#
+# Three hops. The blueprint holds the credential; the agent identity is derived
+# from it; the agent user is the subject the agent acts as.
+###############################################################################
+
+### 1.1 — Blueprint token, scoped to one agent identity
+# fmi_path narrows this token to a single agent. Without it, the blueprint
+# would be acting for itself rather than for a specific agent.
+# @name blueprintToken
+POST {{tokenUrl}}
+Content-Type: application/x-www-form-urlencoded
+
+client_id={{blueprintAppId}}
+&scope={{tokenExchangeScope}}
+&grant_type=client_credentials
+&client_secret={{blueprintSecret}}
+&fmi_path={{agentIdentityId}}
+
+### 1.2 — Exchange it for a credential representing the agent identity
+# @name agentAssertion
+POST {{tokenUrl}}
+Content-Type: application/x-www-form-urlencoded
+
+client_id={{agentIdentityId}}
+&scope={{tokenExchangeScope}}
+&grant_type=client_credentials
+&client_assertion_type={{assertionType}}
+&client_assertion={{blueprintToken.response.body.$.access_token}}
+
+### 1.3 — Request a token whose SUBJECT is the agent user
+#
+# This is the request the whole design turns on. The grant type is user_fic:
+# the agent identity acts as a federated credential for a user that has no
+# credentials of its own.
+#
+# Decode the result. Expect idtyp = user. That single claim is what makes the
+# next part possible, because On-Behalf-Of requires a user assertion.
+# @name agentUserToken
+POST {{tokenUrl}}
+Content-Type: application/x-www-form-urlencoded
+
+client_id={{agentIdentityId}}
+&scope={{mcpScope}}
+&grant_type=user_fic
+&client_assertion_type={{assertionType}}
+&client_assertion={{blueprintToken.response.body.$.access_token}}
+&user_id={{agentUserId}}
+&user_federated_identity_credential={{agentAssertion.response.body.$.access_token}}
+
+###
+@agentUserAccessToken = {{agentUserToken.response.body.$.access_token}}
+
+# Paste the token into https://jwt.ms, or run:
+#   node tools\decode-jwt.js "<token>"
+
+###############################################################################
+# Part 2 — what each hop sees
+###############################################################################
+
+### 2.1 — The MCP server reports the identity it received
+#
+# Look at the agent marker claims, decoded:
+#   subjectKind           "agent user"      — from xms_sub_fct 13
+#   actorIsAgentIdentity  true              — from xms_act_fct 11
+#   parentBlueprintAppId  the blueprint     — from xms_par_app_azp
+#
+# None of these appear unless the resource application asked for them in
+# optionalClaims.accessToken. A resource that skips that step sees an ordinary
+# user token with a UPN and cannot tell an agent from a person. Nothing errors;
+# the distinction is simply unavailable. See docs/implementation-guide.md.
+GET {{mcpBase}}/whoami
+Authorization: Bearer {{agentUserAccessToken}}
+
+### 2.2 — Invoke the tool
+#
+# The MCP server validates this token, exchanges it On-Behalf-Of for one
+# addressed to the API, calls the API, and returns both identities.
+#
+# Read the response carefully:
+#   identityPresentedToMcp.subjectObjectId  — the agent user
+#   identityObservedByApi.subjectObjectId   — the same agent user
+#   identityObservedByApi.actorAppId        — the MCP server
+#
+# The subject survives the hop. The actor changes. Attribution to the agent
+# therefore comes from the subject, which is what gets stamped on the record.
+#
+# Two things change across the exchange, and both are worth pausing on:
+#   subjectKind           still "agent user" — the API knows it serves an agent
+#   actorIsAgentIdentity  now false          — the actor is the MCP server
+# @name invokeTool
+POST {{mcpBase}}/tools/create-record
+Authorization: Bearer {{agentUserAccessToken}}
+Content-Type: application/json
+
+{
+  "summary": "Password reset requested by an automated trigger"
+}
+
+### 2.3 — Read the ledger
+# The persisted record carries the acting principal, not the middle tier.
+GET {{apiBase}}/records
+
+###############################################################################
+# Part 3 — the contrast
+#
+# The current pattern and two rejections. The first case is the important one:
+# it succeeds, and the attribution it produces is the reason for this PoC.
+###############################################################################
+
+### 3.1 — Application-only token: the common current state
+#
+# The agent identity authenticating as itself, with no user subject anywhere.
+# Note what the API reports: no subject, only an application. This is what an
+# Application permission produces — by definition, not by misconfiguration.
+# @name appOnlyToken
+POST {{tokenUrl}}
+Content-Type: application/x-www-form-urlencoded
+
+client_id={{agentIdentityId}}
+&scope={{apiScope}}
+&grant_type=client_credentials
+&client_assertion_type={{assertionType}}
+&client_assertion={{blueprintToken.response.body.$.access_token}}
+
+### 3.2 — Present it directly to the API
+# Expect 201. The write succeeds, because the application permission is
+# genuinely granted. Read the record it returns: createdBySubjectUpn is empty
+# and the acting principal is the application. This is the common current
+# audit trail, reproduced exactly.
+POST {{apiBase}}/records
+Authorization: Bearer {{appOnlyToken.response.body.$.access_token}}
+Content-Type: application/json
+
+{
+  "summary": "Attempted with an application-only token"
+}
+
+### 3.3 — Wrong audience
+# The agent user token addressed to the MCP server, presented to the API.
+# Expect 401. Audience validation is not optional, and this shows it holds.
+GET {{apiBase}}/whoami
+Authorization: Bearer {{agentUserAccessToken}}
+
+###############################################################################
+# Part 4 — health checks, for when something does not respond
+###############################################################################
+
+### API
+GET {{apiBase}}/health
+
+### MCP
+GET {{mcpBase}}/health

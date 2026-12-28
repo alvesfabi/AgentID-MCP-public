@@ -1,0 +1,36 @@
+# Tenant-specific state and secrets — never commit.
+# poc.state.json holds client secrets and cached admin bearer tokens; the .env
+# files are generated from it for the Node services and the REST Client demo.
+.env
+*.env
+http/.env
+poc.state.json
+state.json
+*.state.json
+*.local.http
+
+# Evidence captured straight from a tenant. Anything committed under
+# docs/evidence goes through Protect-PocEvidence first; the unredacted copy
+# stays local.
+*.unredacted.*
+docs/evidence/*.unredacted.*
+
+# Credential material of any kind.
+*.pem
+*.key
+*.pfx
+*.p12
+*.cer
+*.crt
+*.jwt
+token.json
+tokens.json
+
+# Node
+node_modules/
+npm-debug.log*
+package-lock.json
+
+# Editor / OS
+.DS_Store
+Thumbs.db

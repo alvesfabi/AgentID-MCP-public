@@ -1,0 +1,16 @@
+{
+  "name": "agentid-mcp-poc",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Proving that a downstream API can attribute an action to an agent rather than to the MCP server in front of it.",
+  "scripts": {
+    "start:api": "node src/api/server.js",
+    "start:mcp": "node src/mcp/server.js",
+    "decode": "node tools/decode-jwt.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "jose": "^5.9.6"
+  }
+}
